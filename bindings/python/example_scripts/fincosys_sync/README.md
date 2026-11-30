@@ -438,6 +438,54 @@ accounts. Re-applying with the map adds nothing and removes nothing; the
 stale transactions and the four `COMM-DRH-*` accounts stay until someone
 deletes them.
 
+## A capture whose repository will not take it
+
+Access to the entity repositories is granted per repository, and several of
+them refuse writes: `entity-rzl`, `entity-rwd` and `entity-rsa` answer `403`
+to a push and to the GitHub API, re-tested 2026-11-30. A capture for one of
+those is laid out in `fincosys-core`'s `staging/<repo>/` tree exactly as its
+destination, so it lifts across unchanged when the grant arrives and every
+sha256 in its manifest still verifies after the move.
+
+`--repos-root` could not see them. The staged paths sit one directory deeper
+than the globs reach, and nothing said so, so a corpus-wide run read 13
+documents where 22 exist:
+
+| | without the staging trees | with them |
+|---|---:|---:|
+| documents found | 13 | **22** |
+| transactions booked | 13,786 | **23,339** |
+| collapsed as one record captured twice | 1,256 | **1,366** |
+| conflicts, not booked | 1 | **1** |
+
+The 9,553 that were missing are RZL's: the corpus holds that entity's
+109-order September 2026 window in its own repository and the **9,449-order
+Shopify history** that superseded it in staging, so the booking side had the
+window and not the history, and said nothing about it. **RZL's Shopify
+bookings go from 109 to 9,662**, and the entity from 13,158 transactions to
+22,711 — its 13,049 QuickBooks invoices are in its own repository and were
+never the gap. The one conflict is the known penny-and-payment
+disagreement on `QBO_RZL_INVOICE_52168` and is the same with and without, so
+reaching the staged records neither created a conflict nor hid one.
+
+Two things keep a staged capture from being mistaken for a placed one:
+
+- **Every booked transaction says where it was read from.** `staged_for`
+  carries the repository the capture is waiting for, on the report and in
+  each transaction's metadata. The filename cannot say it: a staged document
+  and the committed one it is destined to become have the same name by
+  construction.
+- **A committed copy outranks a staged one only at equal authority.** The
+  supersession rule gains `staged` as its *last* tiebreak, below
+  `generated_at`, so where two copies are equally complete and equally
+  recent the one in the owning repository leads — and a later staged capture
+  still supersedes an earlier committed one, which is exactly what makes the
+  9,449-order history win over the 109-order window rather than lose to it.
+
+`staged_destination()` reads the destination off the path, because the layout
+is the statement: a document's own `entity.repository` says which repository
+owns the entity, never whether this copy has reached it.
+
 `tests/test_commerce_import.py` covers the above and ends with four
 cross-repo contract tests over real captured records. The Shopify ones
 (`tests/fixtures/commerce_shopify_rzl.json`) run `convert()` into

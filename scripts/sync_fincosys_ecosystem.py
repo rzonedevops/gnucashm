@@ -122,10 +122,19 @@ def select_commerce_documents(record_paths, entity_repos_root, commerce_import=N
 
     So the paths are ordered by the rule the booking side already uses to
     resolve a duplicate -- a complete capture beats a partial one, and among
-    equals the later `generated_at` wins -- which turns the loader's
-    first-wins into best-capture-wins without changing the loader. Ordering
-    by path would make the answer depend on where someone happened to check
-    the repositories out.
+    equals the later `generated_at` wins, and last, a copy in the repository
+    that owns the account beats the same capture still waiting in a staging
+    tree -- which turns the loader's first-wins into best-capture-wins
+    without changing the loader. Ordering by path would make the answer
+    depend on where someone happened to check the repositories out.
+
+    **A capture whose repository refuses writes is held in a staging tree**,
+    `fincosys-core/staging/<repo>/`, laid out exactly as its destination.
+    `discover_documents` now reaches those too, which is why this function
+    needed no change for them and why `--entity-repos-root` wants the
+    staging holder checked out beside the entity repositories: without it
+    the scan silently carried 10,149 fewer records, RZL's whole 9,449-order
+    Shopify history among them.
     """
     commerce_import = commerce_import or _load_commerce_import()
 
@@ -486,7 +495,9 @@ def main(argv=None) -> int:
         help="A directory of fincosys entity-repository checkouts to scan "
         "for commerce documents, instead of (or as well as) naming them. "
         "The corpus is 40-odd repositories and a capture named by hand is a "
-        "capture that can be left out silently.",
+        "capture that can be left out silently. A checkout of the staging "
+        "holder (fincosys-core) belongs in it too: a capture for a "
+        "repository that refuses writes waits in its staging/ tree.",
     )
     parser.add_argument(
         "-e",

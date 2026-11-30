@@ -675,3 +675,73 @@ either. With it, the corpus-wide booking run exits 0 and plans clean: 52
 accounts, 16,393 transactions, 999 superseded captures collapsed, and the
 one genuine figure conflict (`QBO_RZL_INVOICE_52168`) named and left
 unbooked.
+
+## A capture whose repository refuses writes reaches here too (2026-11-30)
+
+Access to the entity repositories is granted per repository, and three of the
+ones holding commerce records refuse writes: `fincosys/entity-rzl`,
+`fincosys/entity-rwd` and `fincosys/entity-rsa` answer **403** to a `git push`
+and to the GitHub API (re-tested 2026-11-30, alongside eleven that accept
+them). A capture for one of those is laid out in `fincosys-core`'s
+`staging/<repo>/` tree exactly as its destination, so it lifts across
+unchanged when the grant arrives and every sha256 in its manifest still
+verifies after the move.
+
+**Neither side of this integration could see them.** `discover_documents`
+globs `accounting/*/raw-json/*.json` and `accounting/*/reports/*.json` under
+each directory in `--repos-root`; a staged path sits one directory deeper, so
+it matched nothing — and because the globs also find nothing in a repository
+that simply holds no captures, a run that skipped 8 documents looked exactly
+like a run with nothing to skip.
+
+Measured on the corpus as checked out here:
+
+| | without the staging trees | with them |
+|---|---:|---:|
+| documents found | 13 | **22** |
+| records carried | 10,149 fewer | 9 more documents |
+| transactions booked (`commerce_import.py`) | 13,786 | **23,339** |
+| collapsed as one record captured twice | 1,256 | **1,366** |
+| conflicts, not booked | 1 | **1** |
+
+The 9,553 that were missing are one entity's: the corpus holds RZL's
+109-order September 2026 window in `entity-rzl` and the **9,449-order Shopify
+history that superseded it** in staging, together with three later incremental
+windows and a settlement refresh. So the ecosystem sync and the booking path
+both held that entity's first month and not its trading history. RZL goes from
+its Shopify bookings from **109 to 9,662** -- the entity from 13,158
+transactions to 22,711, its 13,049 QuickBooks invoices being in its own
+repository and never the gap -- and the plan is clean (`0` duplicate accounts,
+`0` unbalanced). The one conflict is the known penny-and-payment disagreement on
+`QBO_RZL_INVOICE_52168` and is the same with and without the staged records,
+so reaching them neither created a conflict nor hid one.
+
+Three things this does not do:
+
+- **It does not treat a staged capture as a placed one.** `staged_for` names
+  the repository the document is waiting for, on the converter's report and in
+  every booked transaction's metadata. The basename cannot say it: a staged
+  document and the committed one it is destined to become have the same
+  filename by construction, which is what makes the tree lift across.
+- **It does not let staging decide which capture is authoritative.** The
+  supersession rule gains `staged` as its *last* tiebreak, below
+  `generated_at`: at equal completeness and stamp the copy in the owning
+  repository leads, and a later staged capture still supersedes an earlier
+  committed one. That ordering is the whole point — the other way round would
+  pin every shared record to RZL's partial September window while the complete
+  history sat in the build.
+- **It does not guess the destination from the document.** `entity.repository`
+  says which repository owns the entity, never whether this copy has reached
+  it, so the destination is read off the path (`staged_destination()`), and a
+  trailing directory merely named `staging` is not a staged tree.
+
+`select_commerce_documents()` needed no change: it reuses `discover_documents`
+and `_supersession_rank`, which is why both halves moved at once. What did
+change is `.github/workflows/sync-fincosys-ecosystem.yml`: `entity_repos`
+gains `fincosys/fincosys-core` as the staging holder, and every clone is now
+`--filter=blob:none --sparse` with `sparse-checkout set accounting staging`,
+because those are the only paths discovery reads and fincosys-core's working
+tree is some 2 GB against the 25 MB of staged records in it. That is the same
+reasoning the input's existing default follows — checking out forty-odd
+repositories to read eight files is not a reasonable default — applied to a
+repository that is large rather than numerous.

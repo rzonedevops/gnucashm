@@ -24,6 +24,7 @@ on:
           fincosys/entity-regima-dr-h-uk fincosys/entity-rzl
           fincosys/entity-reu fincosys/entity-rzi fincosys/entity-uni
           fincosys/entity-rsa fincosys/entity-rwd cogpy/entity-drhw
+          fincosys/fincosys-core
 
 permissions:
   contents: write
@@ -95,9 +96,16 @@ jobs:
           mkdir -p entity-repos
           for slug in ${{ inputs.entity_repos }}; do
             name="${slug##*/}"
-            if git clone --depth 1 \
+            # Sparse, because the only paths discovery reads are
+            # `accounting/` (a repository's own captures) and `staging/`
+            # (captures held for a repository that refuses writes). The
+            # staging holder is `fincosys-core`, whose working tree is some
+            # 2 GB against the 25 MB of staged records in it -- a whole
+            # clone to read eight files is not a reasonable default.
+            if git clone --depth 1 --filter=blob:none --sparse \
                  "https://x-access-token:${ECOSYSTEM_SYNC_CHECKOUT_TOKEN}@github.com/${slug}.git" \
                  "entity-repos/${name}" 2>/dev/null; then
+              git -C "entity-repos/${name}" sparse-checkout set accounting staging
               echo "checked out ${slug}"
             else
               # Not fatal: these repositories are private and access is
