@@ -1599,3 +1599,118 @@ def test_the_same_total_written_differently_is_not_a_conflict(tmp_path):
 
     assert len(transactions) == 1
     assert duplicates["conflicts"] == []
+
+
+# ---------------------------------------------------------------------------
+# Staged captures. Access to the entity repositories is granted per
+# repository and several refuse writes, so a capture for one of those waits
+# in `fincosys-core`'s `staging/<repo>/` tree, laid out exactly as its
+# destination. Until this, a --repos-root scan could not see them: on the
+# corpus as checked out that silently left 10,149 records in 9 documents
+# unbooked, RZL's whole 9,449-order Shopify history among them.
+# ---------------------------------------------------------------------------
+
+
+def _staged(root, core, repo, relative, document):
+    return _entity_repo(root, os.path.join(core, "staging", repo),
+                        relative, document)
+
+
+def test_discovery_finds_a_staged_capture(tmp_path):
+    _entity_repo(tmp_path, "entity-rzl",
+                 "accounting/shopify/raw-json/orders.json", _document())
+    _staged(tmp_path, "fincosys-core", "entity-rzl",
+            "accounting/shopify/raw-json/history.json", _document())
+
+    found, _ = ci.discover_documents(str(tmp_path))
+
+    assert len(found) == 2
+    assert any("staging/entity-rzl" in p for p in found)
+
+
+def test_a_staged_path_names_the_repository_it_waits_for():
+    staged = ("/home/user/fincosys-core/staging/entity-rzl/accounting"
+              "/shopify/raw-json/orders.json")
+    assert ci.staged_destination(staged) == "entity-rzl"
+
+
+def test_a_committed_path_is_not_staged():
+    committed = "/home/user/entity-rzl/accounting/shopify/raw-json/orders.json"
+    assert ci.staged_destination(committed) is None
+
+
+def test_a_directory_merely_called_staging_at_the_end_is_not_a_staged_tree():
+    # The marker is a `staging/<repo>/<path>` tree, so `staging` has to have
+    # a repository and a file below it. A trailing component of that name is
+    # not one, and guessing it would attach a provenance claim to a document
+    # that never made it.
+    assert ci.staged_destination("/home/user/entity-rzl/staging") is None
+    assert ci.staged_destination("/home/user/entity-rzl/staging/x.json") is None
+
+
+def test_a_staged_capture_carries_its_provenance_onto_every_transaction():
+    accounts, transactions, report = ci.convert(
+        _document(), source_path="history.json", staged_for="entity-rzl")
+
+    assert report["staged_for"] == "entity-rzl"
+    assert transactions
+    for transaction in transactions:
+        assert transaction["metadata"]["staged_for"] == "entity-rzl"
+
+
+def test_an_ordinary_capture_claims_no_staging():
+    _, transactions, report = ci.convert(_document(), source_path="orders.json")
+
+    assert report["staged_for"] is None
+    assert transactions[0]["metadata"]["staged_for"] is None
+
+
+def test_convert_paths_derives_the_staging_from_the_path(tmp_path):
+    staged = _staged(tmp_path, "fincosys-core", "entity-rzl",
+                     "accounting/shopify/raw-json/orders.json", _document())
+
+    _, _, reports, failures, _ = ci.convert_paths([str(staged)])
+
+    assert failures == []
+    assert reports[0]["staged_for"] == "entity-rzl"
+
+
+def test_a_committed_copy_beats_a_staged_one_of_equal_authority(tmp_path):
+    """Same completeness, same stamp: the copy in the owning repository wins.
+
+    The staged one is the same capture pending placement, not a second
+    authority on the records.
+    """
+    committed = _entity_repo(tmp_path, "entity-rzl",
+                             "accounting/shopify/raw-json/orders.json",
+                             _document())
+    staged = _staged(tmp_path, "fincosys-core", "entity-rzl",
+                     "accounting/shopify/raw-json/orders.json", _document())
+
+    _, _, _, _, duplicates = ci.convert_paths([str(staged), str(committed)])
+
+    assert duplicates["conflicts"] == []
+    assert len(duplicates["superseded"]) == 1
+    assert duplicates["superseded"][0]["kept"] == str(committed)
+
+
+def test_a_later_staged_capture_still_supersedes_an_earlier_committed_one(
+        tmp_path):
+    """Staging ranks below `generated_at`, and that ordering is the point.
+
+    RZL's committed 109-order window of 2026-09-06 is superseded by the
+    9,449-order history staged on 2026-09-22. Preferring the committed copy
+    unconditionally would pin the corpus to the partial capture.
+    """
+    older = _document(complete=False)
+    newer = _document()
+    newer["generated_at"] = "2026-09-22T00:00:00Z"
+    committed = _entity_repo(tmp_path, "entity-rzl",
+                             "accounting/shopify/raw-json/window.json", older)
+    staged = _staged(tmp_path, "fincosys-core", "entity-rzl",
+                     "accounting/shopify/raw-json/history.json", newer)
+
+    _, _, _, _, duplicates = ci.convert_paths([str(committed), str(staged)])
+
+    assert len(duplicates["superseded"]) == 1
+    assert duplicates["superseded"][0]["kept"] == str(staged)

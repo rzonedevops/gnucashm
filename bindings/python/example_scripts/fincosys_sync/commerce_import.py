@@ -149,6 +149,25 @@ ENTITY_REPO_GLOBS = (
     "accounting/*/reports/*.json",
 )
 
+#: Where a capture waits when its own repository will not take it.
+#:
+#: Access to the entity repositories is granted per repository, and several
+#: of them refuse writes -- `entity-rzl`, `entity-rwd` and `entity-rsa`
+#: answer 403 to a push and to the GitHub API. A capture for one of those is
+#: laid out in `fincosys-core`'s `staging/<repo>/` exactly as the destination
+#: repository, so it lifts across unchanged when the grant arrives, and every
+#: sha256 in its manifest still verifies after the move.
+#:
+#: Until this, a `--repos-root` scan could not see them: the paths sit one
+#: directory deeper than the globs above reach. On the corpus as checked out
+#: that silently left **10,149 records in 9 documents** unbooked, among them
+#: RZL's whole 9,449-order Shopify history -- so the booking side held that
+#: entity's 109-order September window and nothing else, with nothing in the
+#: run saying a history existed.
+STAGING_GLOBS = tuple(
+    "staging/*/" + pattern for pattern in ENTITY_REPO_GLOBS
+)
+
 # Components must reconcile to the document total within half a minor unit.
 # Commerce sources round tax per line, so an exact equality test would
 # reject records that are correct as issued.
@@ -420,6 +439,22 @@ def load_documents(path):
     return [(load_commerce_document(path), path)]
 
 
+def staged_destination(path):
+    """The repository a staged document is waiting for, or None.
+
+    A path is staged when it lies under a `staging/<repo>/` tree; `<repo>` is
+    the directory the capture is laid out for. Read from the path because the
+    layout *is* the statement -- the document itself carries
+    `entity.repository`, which says which repository owns the entity, not
+    whether this copy has reached it.
+    """
+    parts = Path(path).parts
+    for index, part in enumerate(parts[:-2]):
+        if part == "staging":
+            return parts[index + 1]
+    return None
+
+
 def discover_documents(repos_root):
     """Find commerce documents across a directory of entity-repo checkouts.
 
@@ -436,7 +471,7 @@ def discover_documents(repos_root):
     found = []
     skipped = []
     for repo in sorted(p for p in root.iterdir() if p.is_dir()):
-        for pattern in ENTITY_REPO_GLOBS:
+        for pattern in ENTITY_REPO_GLOBS + STAGING_GLOBS:
             for candidate in sorted(repo.glob(pattern)):
                 try:
                     with open(candidate, "r", encoding="utf-8") as fh:
@@ -567,7 +602,7 @@ def _splits_for(entity_code, amounts, tax_basis=DEFAULT_TAX_BASIS,
 
 
 def convert(document, source_path="", per_currency_accounts=False,
-            entity_aliases=None):
+            entity_aliases=None, staged_for=None):
     """Convert one commerce document into (accounts, transactions, report).
 
     The returned shapes match sync_fincosys.py's ``build_plan`` inputs, so
@@ -578,6 +613,11 @@ def convert(document, source_path="", per_currency_accounts=False,
     currency by booking them into currency-scoped accounts. Without it such
     records are rejected rather than booked into an account of the wrong
     currency -- see the header comment.
+
+    ``staged_for`` names the repository a staged capture is waiting for. It
+    is kept on the report and on every transaction's metadata, because the
+    basename alone cannot say it: a staged document and the committed one it
+    is destined to become have the same filename by construction.
 
     ``entity_aliases`` maps a declared entity code to the canonical one. A
     document declaring an alias then books to the same accounts, and under
@@ -733,6 +773,9 @@ def convert(document, source_path="", per_currency_accounts=False,
                 # the source document.
                 "capture_status": "complete" if complete else "partial",
                 "source_document": os.path.basename(source_path) if source_path else "",
+                # Where the document is held, when that is not the repository
+                # that owns the account. Absent for an ordinary capture.
+                "staged_for": staged_for,
             },
         })
 
@@ -743,6 +786,7 @@ def convert(document, source_path="", per_currency_accounts=False,
     report = {
         "entity_code": entity_code,
         "declared_entity_code": declared_code,
+        "staged_for": staged_for,
         "source": source,
         "capture_status": "complete" if complete else "partial",
         "records_total": len(document.get("records", [])),
@@ -816,6 +860,15 @@ def _supersession_rank(document, label):
     return (
         1 if window.get("complete") else 0,
         document.get("generated_at") or "",
+        # Last, and only as a tiebreak: where two copies are equally complete
+        # and equally recent, the one in the repository that owns the account
+        # beats the copy still waiting in a staging tree -- that copy is the
+        # same capture pending placement, not a second authority. It ranks
+        # *below* `generated_at` on purpose: a later staged capture does
+        # supersede an earlier committed one, which is exactly RZL's case
+        # (the committed 109-order window of 2026-09-06 against the staged
+        # 9,449-order history of 2026-09-22).
+        0 if staged_destination(label) else 1,
         label,
     )
 
@@ -908,11 +961,13 @@ def convert_paths(paths, keep_going=False, per_currency_accounts=False,
             failures.append(str(exc))
             continue
 
+        staged_for = staged_destination(path)
         for document, label in loaded:
             accounts, txns, report = convert(
                 document, source_path=label,
                 per_currency_accounts=per_currency_accounts,
                 entity_aliases=entity_aliases,
+                staged_for=staged_for,
             )
             report["path"] = label
             for account in accounts:
@@ -945,6 +1000,9 @@ def print_report(reports):
             print("  entity           : {}".format(report["entity_code"]))
         print("  source           : {} ({} capture)".format(
             report["source"], report["capture_status"]))
+        if report.get("staged_for"):
+            print("  held in          : a staging tree, awaiting placement "
+                  "in {}".format(report["staged_for"]))
         window = report["window"]
         print("  window           : {} -> {} (by {})".format(
             window.get("from"), window.get("to"), window.get("basis")))
@@ -1057,6 +1115,21 @@ def main(argv=None):
                 print("Skipped {} document(s) carrying the schema with no "
                       "records array (report captures, not record "
                       "documents)".format(len(skipped)))
+            staged = OrderedDict()
+            for path in discovered:
+                destination = staged_destination(path)
+                if destination:
+                    staged.setdefault(destination, 0)
+                    staged[destination] += 1
+            if staged:
+                # Named rather than folded in: a staged capture is evidence
+                # held outside the repository that owns the account, and a
+                # run that books it should say so on its face.
+                print("Of those, {} are held in a staging tree awaiting "
+                      "placement: {}".format(
+                          sum(staged.values()),
+                          ", ".join("{} ({})".format(repo, count)
+                                    for repo, count in staged.items())))
             paths.extend(discovered)
         if not paths:
             parser.error("name at least one document, or pass --repos-root")

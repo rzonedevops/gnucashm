@@ -324,3 +324,58 @@ def test_a_code_in_no_map_is_still_an_unknown_code(driver, tmp_path):
 
     assert list(audit["unknown_codes"]) == ["NOPE"]
     assert audit["aliased_codes"] == {}
+
+
+def test_a_staged_capture_is_selected_and_ranks_below_its_committed_copy(
+        driver, tmp_path):
+    """Staging is reached by discovery, so this function needed no change.
+
+    The ordering rule did: a staged copy is the same capture pending
+    placement in the repository that owns the account, not a second
+    authority on its records, so at equal completeness and stamp the
+    committed one leads.
+    """
+    staged_dir = (tmp_path / "fincosys-core" / "staging" / "entity-rzl"
+                  / "accounting" / "shopify" / "raw-json")
+    staged_dir.mkdir(parents=True)
+    staged = _document(staged_dir, "orders.json", code="RZL",
+                       record_ids=["SHOPIFY_RZL_ORDER_1"],
+                       repository="fincosys/entity-rzl")
+    committed_dir = (tmp_path / "entity-rzl" / "accounting" / "shopify"
+                     / "raw-json")
+    committed_dir.mkdir(parents=True)
+    committed = _document(committed_dir, "orders.json", code="RZL",
+                          record_ids=["SHOPIFY_RZL_ORDER_1"],
+                          repository="fincosys/entity-rzl")
+
+    paths, _ = driver.select_commerce_documents(None, str(tmp_path))
+
+    assert len(paths) == 2
+    assert paths[0] == str(committed)
+    assert paths[1] == str(staged)
+
+
+def test_a_later_staged_capture_still_leads_an_earlier_committed_one(
+        driver, tmp_path):
+    """Staging ranks below `generated_at`, and that ordering is the point.
+
+    RZL's committed 109-order window is superseded by the 9,449-order
+    history staged later; preferring the committed copy unconditionally
+    would pin every shared record to the partial capture.
+    """
+    committed_dir = (tmp_path / "entity-rzl" / "accounting" / "shopify"
+                     / "raw-json")
+    committed_dir.mkdir(parents=True)
+    _document(committed_dir, "window.json", code="RZL", complete=False,
+              generated_at="2026-09-06T00:00:00Z",
+              record_ids=["SHOPIFY_RZL_ORDER_1"])
+    staged_dir = (tmp_path / "fincosys-core" / "staging" / "entity-rzl"
+                  / "accounting" / "shopify" / "raw-json")
+    staged_dir.mkdir(parents=True)
+    staged = _document(staged_dir, "history.json", code="RZL",
+                       generated_at="2026-09-22T00:00:00Z",
+                       record_ids=["SHOPIFY_RZL_ORDER_1"])
+
+    paths, _ = driver.select_commerce_documents(None, str(tmp_path))
+
+    assert paths[0] == str(staged)
