@@ -675,3 +675,114 @@ either. With it, the corpus-wide booking run exits 0 and plans clean: 52
 accounts, 16,393 transactions, 999 superseded captures collapsed, and the
 one genuine figure conflict (`QBO_RZL_INVOICE_52168`) named and left
 unbooked.
+
+## The other half of the loop: placing a document in the repository that owns it (2026-12-07)
+
+This repository could read a commerce document and book it, and accospace
+could produce one. Between the two there was nothing. Resolving which entity
+repository a document belongs in, writing it at that repository's own
+canonical path, and writing the manifest that seals it by SHA-256 was done by
+hand on every run — 2026-09-08, 2026-10-05 and 2026-10-20 — and the cost of
+that is on the record: the 2026-10-05 documents for six repositories were
+refused by the GitHub App grant, lived only on a session container's disk, and
+were gone when it was re-provisioned (accospace's
+`docs/COMMERCE_SYNC_RUNBOOK.md`, "Re-checked 2026-12-05").
+
+`bindings/python/example_scripts/fincosys_sync/commerce_place.py` closes it:
+
+```bash
+# dry run, which is the default
+python3 commerce_place.py <document>... --repos-root ~/fincosys-repos
+
+# write it
+python3 commerce_place.py <document>... --repos-root ~/fincosys-repos \
+    --date 2026-12-07 --apply
+
+# a repository that refuses writes gets the same tree, committed elsewhere
+python3 commerce_place.py <document>... --repos-root ~/fincosys-repos \
+    --staged-repo entity-rzl \
+    --staging-root ~/fincosys-repos/fincosys-core/staging --apply
+```
+
+It verifies before it places, and it refuses rather than guess. Each refusal
+is a question about the evidence that a placement would otherwise answer
+silently:
+
+- **A document that does not book is not placed.** The runbook's bar is
+  `rejected: 0` through `commerce_import.py`, and the verification is that
+  same `convert()` — not a second implementation of the schema's reconciling
+  identity.
+- **It will not guess the repository.** Three sources state it: the
+  document's `entity.repository`, the destination's own `entity.yaml`
+  (`entity.repository_slug`), and `MASTER_ENTITIES.json`'s `canonical_repo`.
+  Where the producer and the destination disagree the placement is refused.
+  Where the *registry* disagrees it is a **finding** carried on the run and in
+  the manifest, and the document is placed where the producer and the
+  destination agree — because refusing would stop a sync over a registry
+  field, and resolving it would answer a question about fincosys's master
+  data.
+- **It will not invent the path.** Each entity repository's `entity.yaml`
+  declares its canonical paths per source under an explicit policy
+  (*"Pipelines must write only to canonical paths declared in this file"*),
+  which is honoured as a **check** on the directory rather than read as the
+  answer — the file does not say which of `raw_json`, `csv` or `reports` a
+  normalized record document belongs in, and the corpus is not uniform: RZL
+  keeps its Shopify documents in `accounting/shopify/raw-json/` and DRH its
+  recent QuickBooks ones in `accounting/qbo/reports/`. So the directory is
+  read from where that repository already keeps documents of that source,
+  checked against what its contract allows, and the fallback default is
+  stated in the output rather than applied quietly.
+- **It will not overwrite evidence.** Identical bytes at the destination are
+  `unchanged`; different bytes are refused unless `--replace` says that is
+  meant. A second `--apply` of the same run changes nothing.
+- **It will not write the sync log.** The manifest is derivable from the
+  document and the verification; the log is prose about what the capture
+  means, and a tool writing it would be fabricating narrative. The expected
+  path is printed.
+
+`--master-entities` is optional because the master data is found inside
+`--repos-root` when that is a corpus checkout
+(`fincosys-core/data/MASTER_ENTITIES.json`). A run that resolves no alias
+because nobody passed the path books one entity under two codes, which is the
+defect the alias handling exists to prevent.
+
+`--probe-writes` runs `git push --dry-run` per destination and routes a `403`
+to `--staging-root`. It is off by default: placing a document should not need
+the network. It exists because the grant can only be discovered by trying.
+
+### What it found on its first run
+
+**The registry and the repositories disagree about where RZL's records go.**
+`MASTER_ENTITIES.json` gives RZL `canonical_repo: entity-regima-zone-uk`, and
+so do `ENTITY_REPO_REGISTRY.json`, `ENTITY_IDENTITY_MAP.json` and
+`qbo_entity_registry_overlay.json`. Every one of RZL's seventeen commerce
+documents declares `fincosys/entity-rzl`, `entity-rzl/entity.yaml` declares
+`repository_slug: entity-rzl`, and `entity-rzl` is the repository holding
+them. Which name is canonical is a case-owner call on fincosys's master data;
+nothing here changes it.
+
+**Ten of the corpus's repositories refuse writes, not six.** Measured
+2026-12-07 by dry-running a push of each designated branch in one pass:
+`entity-rzl`, `entity-reu`, `entity-rzi`, `entity-uni`, `entity-rsa` and
+`entity-rwd` — the six accospace's runbook has recorded since 2026-09-08 —
+and also **`entity-djf`, `entity-regima-zone`, `entity-rezonance` and
+`entity-regima-zone-academy`**. Thirty-three others, this repository among
+them, accept writes from the same credential in the same pass, so it is still
+a per-repository grant on the GitHub App.
+
+### Placed on 2026-12-07
+
+Two captures, both verified and both reproducible:
+
+| Entity | Source | Window | Records | Destination |
+|---|---|---|---:|---|
+| RDH | QuickBooks realm `1366568670` | 2026-11-23 → 2026-12-07 | 0 | `fincosys/entity-regima-dr-h-uk` `accounting/qbo/reports/` |
+| RZL | Shopify `regima-zone.myshopify.com` | 2026-11-30 → 2026-12-07 | 4 (GBP 759.48) | staged in fincosys-core `staging/entity-rzl/`; the repository answers 403 |
+
+The RDH window is **empty and that is the record**: no invoice was raised in
+the realm in the fortnight, `RG2611PZ` does not exist a week past its pattern
+date of 2026-11-30, and the A/R aging as at 2026-12-07 agrees from the other
+side. `record_count: 0` with the window stated is the difference between a
+fortnight nobody pulled and one that came back empty — which needed a fix in
+accospace, whose connector normalizer refused to write such a document at all
+while the runbook said it should.

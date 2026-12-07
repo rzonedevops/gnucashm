@@ -447,3 +447,33 @@ the sum of the documents' own totals. The QuickBooks ones
 do the same and additionally assert that each currency's receivable equals
 that currency's own stated totals — a cross-currency leak would still balance
 per transaction, so only the per-currency comparison catches it.
+
+### Placing a document back in the repository that owns it
+
+`commerce_place.py` is the step between accospace's normalizers and this
+directory's importer: it puts a verified `fincosys-commerce-sync/v1` document
+at its entity repository's own canonical path and writes the
+`fincosys-commerce-sync-manifest/v1` beside it, sealing each artifact by
+SHA-256.
+
+```bash
+# dry run, the default
+python3 commerce_place.py <document>... --repos-root ~/fincosys-repos
+
+python3 commerce_place.py <document>... --repos-root ~/fincosys-repos \
+    --date 2026-12-07 --apply
+
+# a repository that refuses writes gets the same tree, committed elsewhere,
+# so it lifts across unchanged when the grant arrives
+python3 commerce_place.py <document>... --repos-root ~/fincosys-repos \
+    --staged-repo entity-rzl \
+    --staging-root ~/fincosys-repos/fincosys-core/staging --apply
+```
+
+It verifies through `commerce_import.convert()` first and will not place a
+document with a rejected record; it refuses to guess which repository a
+document belongs in, or which directory inside it; it will not overwrite
+bytes already there without `--replace`; and it does not write the sync log,
+which is prose a tool would be fabricating. `--master-entities` is optional —
+the master data is found inside `--repos-root`. Full reasoning and what the
+first run found: `docs/FINCOSYS_ECOSYSTEM_SYNC.md`.
