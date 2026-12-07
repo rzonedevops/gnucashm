@@ -134,15 +134,29 @@ def sha256_bytes(payload):
 
 
 def document_bytes(document):
-    """Serialize a document the way the producers write it.
+    """Serialize a document for a test fixture. **Not** used to place one.
 
-    ``json.dump(..., indent=2, ensure_ascii=False)`` plus a trailing newline
-    is what all three accospace normalizers emit, so a document placed from
-    one of their files is byte-identical to the file.
+    A placement copies the producer's own bytes verbatim (see
+    ``read_document``), because no single serialization is right for all
+    three of accospace's normalizers: the Shopify one writes ``indent=1``
+    and the two QuickBooks ones ``indent=2``. Re-serializing produced a
+    document whose content was identical and whose bytes were not, so the
+    sha256 the manifest seals it with was a hash of this script's output
+    rather than of the capture -- and "rebuild it and compare" against the
+    producer, which is what makes a staged document liftable, failed.
     """
     return (
         json.dumps(document, indent=2, ensure_ascii=False) + "\n"
     ).encode("utf-8")
+
+
+def read_document(path, commerce_import):
+    """Return ``(document, bytes)`` -- the parsed document and the file as-is.
+
+    The bytes are what gets placed. The parse is for verification only.
+    """
+    document = commerce_import.load_commerce_document(path)
+    return document, Path(path).read_bytes()
 
 
 def find_master_entities(repos_root, explicit=None):
@@ -594,7 +608,7 @@ def main(argv=None):
 
     for path in args.documents:
         try:
-            document = commerce_import.load_commerce_document(path)
+            document, payload = read_document(path, commerce_import)
         except (OSError, ValueError) as exc:
             problems.append(str(exc))
             continue
@@ -689,7 +703,6 @@ def main(argv=None):
         else:
             target_root = repo_root
 
-        payload = document_bytes(document)
         placements.append({
             "source_path": path,
             "document": document,

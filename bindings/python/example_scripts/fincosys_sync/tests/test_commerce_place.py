@@ -157,6 +157,37 @@ def test_a_document_that_books_is_placed_with_its_manifest(tmp_path):
     )
 
 
+def test_the_producers_own_bytes_are_placed_not_a_re_serialization(tmp_path):
+    """No single serialization is right for all three producers.
+
+    accospace's Shopify normalizer writes `indent=1` and its two QuickBooks
+    ones `indent=2`. Re-serializing the parsed document placed a file whose
+    content was identical and whose bytes were not, so the sha256 the
+    manifest seals it with was a hash of this script's output rather than of
+    the capture -- and "rebuild it and compare" against the producer, which
+    is what makes a staged document liftable, failed.
+    """
+    root, repo = _corpus(tmp_path)
+    document = tmp_path / "2026-12-07_orders.json"
+    # One space of indent, as the Shopify normalizer writes.
+    odd = json.dumps(_document(), indent=1, ensure_ascii=False) + "\n"
+    document.write_text(odd, encoding="utf-8")
+
+    assert place.main([str(document), "--repos-root", str(root),
+                       "--date", "2026-12-07", "--apply"]) == 0
+
+    placed = repo / "accounting/shopify/raw-json/2026-12-07_orders.json"
+    assert placed.read_text(encoding="utf-8") == odd
+
+    manifest = json.loads(
+        (repo / "integrations/manifests/2026-12-07_shopify_sync.json")
+        .read_text(encoding="utf-8")
+    )
+    assert manifest["artifacts"][0]["sha256"] == place.sha256_bytes(
+        odd.encode("utf-8")
+    )
+
+
 def test_a_dry_run_writes_nothing(tmp_path):
     root, repo = _corpus(tmp_path)
     document = _write_document(tmp_path, _document())

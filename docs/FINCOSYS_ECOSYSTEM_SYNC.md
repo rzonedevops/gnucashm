@@ -732,6 +732,16 @@ silently:
   read from where that repository already keeps documents of that source,
   checked against what its contract allows, and the fallback default is
   stated in the output rather than applied quietly.
+- **It places the producer's own bytes.** Not a re-serialization of the
+  parsed document: accospace's Shopify normalizer writes `indent=1` and its
+  two QuickBooks ones `indent=2`, so no single serialization is right for all
+  three. Re-serializing was the first version of this and it placed a file
+  whose *content* was identical and whose *bytes* were not — which made the
+  sha256 the manifest seals a hash of this script's output rather than of the
+  capture, and broke "rebuild it and compare against the producer", the check
+  that makes a staged document liftable at all. Both of the 2026-12-07
+  documents now rebuild byte-identical from their captures, and the RZL one
+  did not before this was fixed.
 - **It will not overwrite evidence.** Identical bytes at the destination are
   `unchanged`; different bytes are refused unless `--replace` says that is
   meant. A second `--apply` of the same run changes nothing.
