@@ -208,7 +208,7 @@ def record_totals(document):
 
 
 def window_entries(document):
-    """The document's window, in the shape a manifest's ``run.windows`` holds."""
+    """The document's window, in the shape ``run.windows`` holds it."""
     window = document.get("window") or {}
     return {
         "from": window.get("from"),
@@ -289,7 +289,8 @@ def resolve_destination(document, path, canonical, repo_name=None):
     if not declared and not repo_name:
         return None, findings, (
             "{}: document declares no entity.repository and no --repo-name "
-            "was given, so there is nothing that says where it goes".format(path)
+            "was given, so there is nothing that says where it goes"
+            .format(path)
         )
 
     if declared and registry and declared != registry:
@@ -652,7 +653,8 @@ def main(argv=None):
         else:
             failures.append(result)
 
-    print("\n{} file(s) written, {} already identical".format(wrote, unchanged))
+    print("\n{} file(s) written, {} already identical".format(
+        wrote, unchanged))
     print("The sync log is not written here: see this script's header.")
     for failure in failures:
         sys.stderr.write("refused: {}\n".format(failure))

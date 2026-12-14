@@ -50,7 +50,8 @@ def _order(**overrides):
 
 
 def _document(records=None, repository="fincosys/entity-rzl",
-              source="shopify", code="RZL", generated_at="2026-12-14T00:00:00Z"):
+              source="shopify", code="RZL",
+              generated_at="2026-12-14T00:00:00Z"):
     return {
         "schema": "fincosys-commerce-sync/v1",
         "source": source,
@@ -60,7 +61,10 @@ def _document(records=None, repository="fincosys/entity-rzl",
             "legal_name": "Regima Zone Ltd",
             "repository": repository,
         },
-        "provider": {"name": "shopify", "shop_domain": "regima-zone.myshopify.com"},
+        "provider": {
+            "name": "shopify",
+            "shop_domain": "regima-zone.myshopify.com",
+        },
         "window": {
             "from": "2026-12-07",
             "to": "2026-12-14",
@@ -222,7 +226,8 @@ def test_the_artifact_seals_the_producers_own_bytes(tmp_path):
     assert placements[0]["sha256"] == expected
     artifact = manifests[0]["manifest"]["artifacts"][0]
     assert artifact["sha256"] == expected
-    assert artifact["path"] == "accounting/shopify/raw-json/2026-12-14_orders.json"
+    assert artifact["path"] == (
+        "accounting/shopify/raw-json/2026-12-14_orders.json")
     assert artifact["record_count"] == 1
 
 
@@ -268,7 +273,8 @@ def test_the_manifest_carries_the_window_that_was_asked_for(tmp_path):
 def test_two_documents_of_one_entity_and_day_share_one_manifest(tmp_path):
     first = _write(tmp_path, _document(), name="2026-12-14_orders_a.json")
     second = _write(tmp_path, _document(records=[_order(
-        record_id="SHOPIFY_RZL_ORDER_10697")]), name="2026-12-14_orders_b.json")
+        record_id="SHOPIFY_RZL_ORDER_10697")]),
+        name="2026-12-14_orders_b.json")
     placements, manifests, refusals = cp.plan_placement([first, second], {})
     assert refusals == []
     assert len(placements) == 2
@@ -299,13 +305,15 @@ def test_the_manifest_date_comes_from_generated_at_unless_overridden(tmp_path):
     path = _write(tmp_path, _document())
     _p, manifests, _r = cp.plan_placement([path], {})
     assert manifests[0]["repo_path"].endswith("2026-12-14_shopify_sync.json")
-    _p, manifests, _r = cp.plan_placement([path], {}, manifest_date="2026-12-15")
+    _p, manifests, _r = cp.plan_placement(
+        [path], {}, manifest_date="2026-12-15")
     assert manifests[0]["repo_path"].endswith("2026-12-15_shopify_sync.json")
 
 
 def test_a_document_that_is_not_a_commerce_document_is_refused(tmp_path):
     path = tmp_path / "not-a-document.json"
-    path.write_text(json.dumps({"schema": "something-else/v1"}), encoding="utf-8")
+    path.write_text(
+        json.dumps({"schema": "something-else/v1"}), encoding="utf-8")
     placements, _manifests, refusals = cp.plan_placement([str(path)], {})
     assert placements == []
     assert "expected schema" in refusals[0]
@@ -330,9 +338,11 @@ def test_apply_writes_the_document_and_its_manifest(tmp_path):
                     "--note", "Scheduled run."]) == 0
 
     placed = os.path.join(
-        repos, "entity-rzl", "accounting/shopify/raw-json/2026-12-14_orders.json")
+        repos, "entity-rzl",
+        "accounting/shopify/raw-json/2026-12-14_orders.json")
     manifest_path = os.path.join(
-        repos, "entity-rzl", "integrations/manifests/2026-12-14_shopify_sync.json")
+        repos, "entity-rzl",
+        "integrations/manifests/2026-12-14_shopify_sync.json")
     assert os.path.exists(placed)
 
     with open(placed, "rb") as fh:
