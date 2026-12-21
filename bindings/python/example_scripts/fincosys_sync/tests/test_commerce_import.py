@@ -1599,3 +1599,33 @@ def test_the_same_total_written_differently_is_not_a_conflict(tmp_path):
 
     assert len(transactions) == 1
     assert duplicates["conflicts"] == []
+
+
+def test_a_report_named_on_the_command_line_is_recognised_not_booked(tmp_path):
+    # discover_documents skips a report, but a path named on the command line
+    # never went through it. Converted as a capture a report books nothing --
+    # it has no records -- and then reports "records 0, booked 0" under a
+    # window, which reads as a capture that found nothing rather than as a
+    # document that is not a capture. Both routes must say the same thing.
+    refresh = {
+        "schema": "fincosys-commerce-sync/v1",
+        "source": "shopify",
+        "report": "settlement_refresh",
+        "generated_at": "2026-12-21T00:00:00Z",
+        "entity": {"code": "RZL", "legal_name": "Regima Zone Ltd",
+                   "repository": "fincosys/entity-rzl"},
+        "rows": [{"row_id": "REFRESH_10592", "document_number": "#10592"}],
+    }
+    path = os.path.join(str(tmp_path), "2026-12-21_settlement_refresh.json")
+    with open(path, "w") as fh:
+        json.dump(refresh, fh)
+
+    accounts, txns, reports, failures, _dupes = ci.convert_paths([path])
+    assert accounts == []
+    assert txns == []
+    assert failures == []
+    (report,) = reports
+    assert report["skipped_report"] == "settlement_refresh"
+    assert report["booked"] == 0
+    # It must not be described with a window: it does not have one.
+    assert "window" not in report

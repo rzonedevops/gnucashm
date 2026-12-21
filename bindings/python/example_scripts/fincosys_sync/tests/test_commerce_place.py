@@ -435,6 +435,47 @@ def test_one_of_repos_root_and_staged_repo_is_required(tmp_path):
     assert cp.main([path, "--repos-root", "a", "--staged-repo", "b"]) == 2
 
 
+def test_staged_repo_pointed_at_the_repository_directory_is_refused(tmp_path):
+    # --staged-repo takes the staging *root*; the tree goes under <slug>/ so
+    # that it lifts across to the real checkout byte-for-byte. Pointed at the
+    # per-repository directory it writes entity-rzl/entity-rzl/..., which no
+    # consumer reads -- the first failure this script exists to stop, and the
+    # flag's own name invites it. Refused at parse time, not at write time:
+    # a dry run reading clean and the apply then refusing is the worst order
+    # to learn it in, and the dry run is what a scheduled run reviews.
+    path = _write(tmp_path, _document())
+    staging = os.path.join(str(tmp_path), "staging")
+    os.makedirs(os.path.join(staging, "entity-rzl"))
+
+    nested = os.path.join(staging, "entity-rzl")
+    assert cp.main([path, "--staged-repo", nested,
+                    "--repo-name", "entity-rzl"]) == 2
+    assert cp.main([path, "--staged-repo", nested + os.sep,
+                    "--repo-name", "entity-rzl"]) == 2
+    assert not os.path.exists(os.path.join(nested, "entity-rzl"))
+
+    # The root is what works, and it still writes under the slug.
+    assert cp.main([path, "--staged-repo", staging,
+                    "--repo-name", "entity-rzl", "--apply"]) == 0
+    assert os.path.exists(os.path.join(
+        staging, "entity-rzl", "accounting", "shopify", "raw-json"))
+    assert not os.path.exists(os.path.join(staging, "entity-rzl", "entity-rzl"))
+
+
+def test_repo_root_refuses_a_staging_root_that_ends_in_the_slug(tmp_path):
+    root, staged, error = cp.repo_root(
+        "entity-rzl", staged_repo=os.path.join(str(tmp_path), "staging"))
+    assert root.endswith(os.path.join("staging", "entity-rzl"))
+    assert staged is True and error is None
+
+    root, staged, error = cp.repo_root(
+        "entity-rzl",
+        staged_repo=os.path.join(str(tmp_path), "staging", "entity-rzl"))
+    assert root is None
+    assert staged is True
+    assert "staging root, not the repository directory" in error
+
+
 def test_the_registry_cross_check_runs_from_master_entities(tmp_path):
     path = _write(tmp_path, _document())
     repos = _checkout(tmp_path)
