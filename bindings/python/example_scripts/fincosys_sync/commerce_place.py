@@ -112,6 +112,18 @@ SOURCE_DESTINATIONS = {
     "quickbooks": "accounting/qbo/reports",
 }
 
+#: Where a *report* goes -- a document carrying a top-level ``report`` key,
+#: which states something about captures already held and carries no
+#: ``records`` at all (see accospace's ``COMMERCE_SYNC_SCHEMA.md``, "Report
+#: documents"). It does not belong beside the captures: a consumer reading
+#: ``raw-json`` reads captures, and a record-less document sitting there reads
+#: as a capture of nothing. The corpus already files RZL's two settlement
+#: refreshes under ``reports``; this is that path, by source.
+REPORT_DESTINATIONS = {
+    "shopify": "accounting/shopify/reports",
+    "quickbooks": "accounting/qbo/reports",
+}
+
 #: Manifests and sync logs sit together, one directory per kind, named
 #: ``<date>_<source>_sync.<ext>``.
 MANIFEST_DIR = "integrations/manifests"
@@ -317,9 +329,29 @@ def resolve_destination(document, path, canonical, repo_name=None):
 
 
 def destination_path(document, dest_subdir=None):
-    """The repository-relative directory a document's source puts it in."""
+    """The repository-relative directory a document's source puts it in.
+
+    A document carrying ``report`` is a restatement of captures already held,
+    not a capture, and goes under ``reports`` rather than beside them. Routing
+    it to the captures directory is the script's own first failure mode --
+    "written somewhere nothing reads" -- in the one case where the document
+    looks almost right: it lands in a real directory, under a sensible name,
+    and every consumer that reads captures then finds a document with no
+    records in it.
+    """
     source = document.get("source")
-    subdir = dest_subdir or SOURCE_DESTINATIONS.get(source)
+    if dest_subdir:
+        return dest_subdir, None
+    if document.get("report"):
+        subdir = REPORT_DESTINATIONS.get(source)
+        if not subdir:
+            return None, (
+                "source {!r} has no canonical report destination here; pass "
+                "--dest-subdir to say where report {!r} goes".format(
+                    source, document.get("report"))
+            )
+        return subdir, None
+    subdir = SOURCE_DESTINATIONS.get(source)
     if not subdir:
         return None, (
             "source {!r} has no canonical destination here; pass "
@@ -386,7 +418,12 @@ def plan_placement(paths, canonical, repo_name=None, dest_subdir=None,
                 .format(path))
             continue
 
-        key = (slug, document["entity"]["code"], source, date)
+        # A report gets its own manifest, keyed by the report kind. Sharing
+        # the captures' manifest for the same date would overwrite it with
+        # one reading "0 records, 0 booked" -- a manifest that seals the
+        # report and loses the capture it was meant to seal.
+        key = (slug, document["entity"]["code"], source, date,
+               document.get("report") or "")
         manifest = manifests.get(key)
         if manifest is None:
             manifest = OrderedDict((
@@ -446,11 +483,16 @@ def plan_placement(paths, canonical, repo_name=None, dest_subdir=None,
         )))
 
     manifest_files = []
-    for (slug, _code, source, date), manifest in manifests.items():
+    for (slug, _code, source, date, report), manifest in manifests.items():
+        # A capture's manifest keeps the corpus's established name,
+        # ``<date>_<source>_sync.json``. A report's carries its kind, so the
+        # two can sit in one directory for one date without either one
+        # overwriting the other.
+        name = ("{}_{}_sync.json".format(date, source) if not report
+                else "{}_{}_{}.json".format(date, source, report))
         manifest_files.append(OrderedDict((
             ("repository", slug),
-            ("repo_path", "{}/{}_{}_sync.json".format(
-                MANIFEST_DIR, date, source)),
+            ("repo_path", "{}/{}".format(MANIFEST_DIR, name)),
             ("manifest", manifest),
         )))
 
@@ -467,6 +509,20 @@ def repo_root(slug, repos_root=None, staged_repo=None):
     write to.
     """
     if staged_repo:
+        # ``--staged-repo`` takes the staging *root*, under which the tree is
+        # written at ``<slug>/...`` -- the same repository-relative paths the
+        # real checkout uses, so it lifts across byte-for-byte. Pointed at the
+        # per-repository directory instead it writes ``entity-rzl/entity-rzl/``,
+        # which is a tree nobody reads: not an error anywhere, simply absent,
+        # which is the first failure this script exists to stop. The flag's
+        # name invites exactly that, so refuse it rather than nest.
+        if os.path.basename(os.path.normpath(staged_repo)) == slug:
+            return None, True, (
+                "{}: --staged-repo is the staging root, not the repository "
+                "directory under it; {} already ends in {}, so the tree would "
+                "be written at {}. Pass its parent.".format(
+                    slug, staged_repo, slug, os.path.join(staged_repo, slug))
+            )
         return os.path.join(staged_repo, slug), True, None
     root = os.path.join(repos_root, slug)
     if not os.path.isdir(root):
@@ -564,6 +620,19 @@ def main(argv=None):
         sys.stderr.write(
             "error: pass exactly one of --repos-root and --staged-repo\n")
         return 2
+
+    # Checked here and not only at write time: a dry run that reads clean and
+    # an apply that then refuses is the worst order to learn this in, and a
+    # dry run is what a scheduled run reviews before it applies anything.
+    if args.staged_repo and args.repo_name:
+        if os.path.basename(os.path.normpath(args.staged_repo)) == args.repo_name:
+            sys.stderr.write(
+                "error: --staged-repo is the staging root, not the repository "
+                "directory under it; {} already ends in {}, so the tree would "
+                "be written at {}. Pass its parent.\n".format(
+                    args.staged_repo, args.repo_name,
+                    os.path.join(args.staged_repo, args.repo_name)))
+            return 2
 
     canonical = None
     if args.master_entities:

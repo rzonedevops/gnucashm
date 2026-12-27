@@ -909,6 +909,27 @@ def convert_paths(paths, keep_going=False, per_currency_accounts=False,
             continue
 
         for document, label in loaded:
+            # ``discover_documents`` skips a report, but a path named on the
+            # command line never went through it. Converted as a capture a
+            # report books nothing -- it has no records -- and then reports
+            # itself as "records 0, booked 0" with the incomplete-capture
+            # note, which reads as a capture that found nothing rather than
+            # as a document that is not a capture at all. Recognise it here
+            # on the same rule, so both routes say the same thing.
+            if document.get("schema") == SCHEMA and (
+                document.get("report") or document.get("items")
+            ):
+                reports.append({
+                    "path": label,
+                    "entity": (document.get("entity") or {}).get("code"),
+                    "source": document.get("source"),
+                    "skipped_report": document.get("report")
+                    or ("items" if document.get("items") else True),
+                    "records": 0,
+                    "booked": 0,
+                    "rejected": [],
+                })
+                continue
             accounts, txns, report = convert(
                 document, source_path=label,
                 per_currency_accounts=per_currency_accounts,
@@ -937,6 +958,15 @@ def print_report(reports):
     print("=" * 52)
     for report in reports:
         print("\n{}".format(report.get("path", "")))
+        if report.get("skipped_report"):
+            # Not a capture: a document stating something about captures
+            # already held. Saying so is the point -- "records 0, booked 0"
+            # under a window reads as a capture that found nothing.
+            print("  not a capture    : report {!r}, nothing to book"
+                  .format(report["skipped_report"]))
+            print("  entity           : {}".format(report.get("entity")))
+            print("  source           : {}".format(report.get("source")))
+            continue
         if report.get("declared_entity_code") not in (None, report["entity_code"]):
             print("  entity           : {} (document declares {}, an alias)"
                   .format(report["entity_code"],
