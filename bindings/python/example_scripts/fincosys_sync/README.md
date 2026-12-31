@@ -447,3 +447,74 @@ the sum of the documents' own totals. The QuickBooks ones
 do the same and additionally assert that each currency's receivable equals
 that currency's own stated totals — a cross-currency leak would still balance
 per transaction, so only the per-currency comparison catches it.
+
+## Placing a document into its entity repository — `commerce_place.py`
+
+`commerce_import.py` reads a `fincosys-commerce-sync/v1` document wherever it
+is. `commerce_place.py` decides **where that document belongs**, writes it
+there, and seals it by SHA-256 in the repository's own manifest. It is the
+step that used to be done by hand — pointing accospace's producer `--out`
+straight into an entity checkout and typing the manifest afterwards.
+
+```bash
+# dry run (the default): resolve, verify, print what would be written
+python3 commerce_place.py <document>... \
+    --repos-root ~/fincosys-repos \
+    --master-entities ../../../../fincosys-core/data
+
+# write it
+python3 commerce_place.py <document>... \
+    --repos-root ~/fincosys-repos \
+    --master-entities ../../../../fincosys-core/data \
+    --note "Placed by the scheduled run of 2026-12-14." --apply
+
+# stage it, for a repository that answers 403 on push
+python3 commerce_place.py <document>... \
+    --staged-repo ../../../../fincosys-core/staging \
+    --repo-name entity-rzl --apply
+```
+
+What it writes, per document:
+
+| | |
+|---|---|
+| the document | `accounting/shopify/raw-json/` or `accounting/qbo/reports/`, by the source it declares, under the producer's own filename |
+| the manifest | `integrations/manifests/<date>_<source>_sync.json`, naming every artifact with its sha256, record count and per-key totals |
+
+Four things it refuses, each from a way a document has gone wrong here before:
+
+- **A document that does not book.** Verification is the placement step, not a
+  thing to remember before it: every record goes through
+  `commerce_import.convert()` first, and a document holding a record whose
+  components do not reconcile to its own stated total is not written at all.
+- **A destination the evidence does not settle.** `--master-entities`
+  cross-checks the document's own `entity.repository` against
+  `MASTER_ENTITIES.json`'s `canonical_repo`, and they genuinely disagree about
+  one entity in this corpus: RZL's documents all declare
+  `fincosys/entity-rzl`, which is the repository that holds them, while the
+  registry says `entity-regima-zone-uk`. Either choice writes into a tree the
+  other side does not read, so this stops and asks for `--repo-name`, and
+  records the disagreement as a manifest `findings` entry when told.
+- **A repository that is not checked out.** With `--repos-root` the directory
+  must already exist; creating one named after a repository that is not there
+  is how a document ends up in a tree nobody commits. `--staged-repo` creates
+  it, because that is the point.
+- **Different bytes at a path a manifest has already sealed.** A re-run that
+  places the same document is a no-op and says so; a changed document at the
+  same path stops, because the hash in the manifest is the only
+  tamper-evidence these captures have.
+
+**It does not write the sync log.** `integrations/sync-logs/` carries prose
+about what a capture *means* — which orders settled, what a zero-record window
+says about the ledger as opposed to about the capture — and none of that is
+derivable from the document. A tool that generated it would be inventing the
+one artifact in the pair that carries judgement. `--finding` is the narrow
+exception: a thing the run knows and the document cannot state (a posting
+back-dated into a window an earlier capture already called complete, say) goes
+on the manifest rather than living only in the log.
+
+`tests/test_commerce_place.py` covers all of it, the refusals above most of
+all, and ends with a cross-repo contract test: the same captured document the
+importer's contract test books is run through the placement path, so a
+document that books must also place or the two halves of this repo's commerce
+surface disagree about what is valid.
